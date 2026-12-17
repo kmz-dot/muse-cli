@@ -45,3 +45,23 @@ ask first; `--yes` auto-approves.
 cargo test                       # unit tests (classifiers, text protocol)
 MUSE_BIN=target/debug/muse python3 ../tests/test_cli.py   # parity suite vs mock server
 ```
+
+## Termux (Android)
+
+Prebuilt `muse-termux-aarch64.zip`: unzip in Termux, run `bash install-termux.sh`.
+It installs the binary to `$PREFIX/bin/muse`, installs `openssh` + `git`, and
+prints the setup steps: `muse auth` for a provider, and for the `ropeah`
+bridge an SSH key + `sg2` alias (send the public key to RopeaH to authorize).
+
+Build from source (needs the Android NDK):
+
+```bash
+ANDROID_NDK_HOME=/path/to/android-ndk-r27c bash scripts/build-termux.sh
+# -> target/aarch64-linux-android/release/muse  (bionic, /system/bin/linker64)
+```
+
+Notes: TLS uses bundled Mozilla roots (rustls/webpki), DNS uses Android's
+resolver, config/sessions live under `~/.config/muse-cli` and
+`~/.local/share/muse-cli` as on desktop. The `bash` tool uses Termux's `sh`.
+Verified: full parity suite passes on an ARM build under qemu; the shipped
+binary links only bionic `libc`/`libdl`.
