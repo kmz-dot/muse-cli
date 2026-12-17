@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).parent.parent))
 from tests.mock_server import serve  # noqa: E402
 
 ROOT = Path(__file__).parent.parent
-MUSE = ROOT / ".venv" / "bin" / "muse"
+MUSE = Path(os.environ.get("MUSE_BIN", str(ROOT / ".venv" / "bin" / "muse")))
 PORT = 18741
 BASE = f"http://127.0.0.1:{PORT}/v1"
 

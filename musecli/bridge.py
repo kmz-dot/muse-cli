@@ -11,8 +11,10 @@ Log protocol (one marker per line):
   [[NEEDS_INPUT]] <q>     agent needs a user decision (task ends)
   [[DONE]] ok|error       terminal marker
 
-Transport: ssh (default; auto-detects ~/workspace/bin/ssh-sg2, else plain
-ssh to SG2) or "local:<dir>" (tests / same-machine queues).
+Transport: ssh (auto-detects ~/workspace/bin/ssh-sg2, else plain ssh to
+SG2), local (auto-detected when the CLI runs on the queue machine itself,
+e.g. installed on SG2: no ssh-sg2 wrapper and ~/muse-bridge exists), or
+an explicit "local:<dir>" (tests / same-machine queues).
 """
 from __future__ import annotations
 
@@ -34,12 +36,35 @@ def default_ssh_cmd() -> str:
     return "ssh -o ConnectTimeout=20 sg2"
 
 
+def same_machine_queue(remote_dir: str) -> Path | None:
+    """Return the local queue dir when this machine IS the queue host.
+
+    True when there is no ssh-sg2 wrapper (that wrapper means "queue is
+    on another box") and the bridge dir with an inbox/ exists locally —
+    the SG2-installed case, where SSHing to "sg2" would loop or fail.
+    """
+    if (Path.home() / "workspace" / "bin" / "ssh-sg2").exists():
+        return None
+    local = Path(remote_dir).expanduser()
+    if (local / "inbox").is_dir():
+        return local
+    return None
+
+
 class BridgeClient:
     def __init__(self, ssh_cmd: str = "", remote_dir: str = "~/muse-bridge"):
-        self.ssh_cmd = ssh_cmd or default_ssh_cmd()
         self.remote_dir = remote_dir
         self.local_dir = None
-        if self.ssh_cmd.startswith("local:"):
+        if ssh_cmd:
+            self.ssh_cmd = ssh_cmd
+        else:
+            local = same_machine_queue(remote_dir)
+            if local is not None:
+                self.local_dir = local
+                self.ssh_cmd = f"local:{local}"
+            else:
+                self.ssh_cmd = default_ssh_cmd()
+        if self.ssh_cmd.startswith("local:") and self.local_dir is None:
             self.local_dir = Path(self.ssh_cmd[len("local:"):]).expanduser()
 
     # ---------- transport primitives ----------
@@ -102,6 +127,9 @@ class BridgeClient:
                 on_line(line)
                 if line.startswith("[[DONE]]"):
                     status = "ok" if "ok" in line else "error"
+                    break
+                if line.startswith("[[LOCAL_TASK]]"):
+                    status = "local_task"
                     break
                 if line.startswith("[[NEEDS_INPUT]]"):
                     status = "needs_input"

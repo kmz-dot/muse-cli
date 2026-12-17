@@ -7,7 +7,20 @@ commands and other CLIs, searches code, fetches web pages, and calls any
 HTTP API/service — with permission prompts for risky actions, a read-only
 plan mode, streaming output, and resumable sessions.
 
-## Install
+**Two implementations, one config:** the **Rust** version in [`rust/`](rust/)
+(single static binary, recommended) and the original Python version in the
+repo root. Both read `~/.config/muse-cli/config.toml` and share session
+files, so you can switch freely.
+
+## Install (Rust — recommended)
+
+```bash
+cd rust && bash install.sh   # installs the static binary (builds if needed)
+muse auth                    # pick a provider (muse / 9router / ropeah bridge)
+muse                         # start the agent in the current directory
+```
+
+## Install (Python)
 
 ```bash
 bash install.sh        # creates .venv, installs, links `muse` into ~/workspace/bin or ~/.local/bin
@@ -40,6 +53,34 @@ Trade-off vs the model providers: bridge = the real agent (memory,
 judgment, side effects on his side), model = instant standalone coding
 loop on your machine. Use both: `/provider ropeah` for "handle this for
 me", `/provider muse` for fast local code edits.
+
+Installed on SG2 itself, the bridge needs no SSH: the CLI detects it is
+running on the queue machine (`~/muse-bridge` present, no `ssh-sg2`
+wrapper) and writes tasks locally. No config needed.
+
+### Orchestrated mode — RopeaH plans, a local model executes
+
+```bash
+muse --provider ropeah --mode orchestrated
+```
+
+Your task goes to RopeaH first. He plans with full memory/context, does
+what only he can do (research, SG2, judgment), and delegates work that
+must happen on *your* machine — file edits, local commands, tests — to a
+local agent loop driven by a tool-calling model (default: 9Router, so
+free models cost nothing). Local results (tool log + git diff) return to
+RopeaH, who verifies and either iterates or finishes. Configure the
+local loop in `~/.config/muse-cli/config.toml`:
+
+```toml
+[bridge]
+local_provider = "9router"   # or "muse", or any custom provider
+local_model = "<model-id>"   # optional; provider default otherwise
+```
+
+This is the OpenCode-style tool loop, but with RopeaH as the brain
+instead of a blank model: he knows your projects, levels, servers, and
+boundaries, and he checks the local agent's work before calling it done.
 
 Switch anytime: `/provider 9router`, `/model muse-wonder-1.0`, or
 `muse --provider 9router --model <id>`. Env overrides: `MUSE_PROVIDER`,

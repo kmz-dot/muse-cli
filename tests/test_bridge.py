@@ -79,8 +79,10 @@ def main():
         check("needs_input surfaced", "needs your input" in r.stdout.lower()
               and "which color" in r.stdout, r.stdout)
 
-        # attach to a finished task
-        done_ids = [p.stem for p in (bridge / "done").glob("*.json")]
+        # attach to a finished task (pick one whose log has a result;
+        # glob order is arbitrary and the needs-input task has none)
+        done_ids = [p.stem for p in (bridge / "done").glob("*.json")
+                    if "bridge answer" in (bridge / "outbox" / f"{p.stem}.log").read_text()]
         r = run("attach", done_ids[0])
         check("attach replays result", "bridge answer" in r.stdout, r.stdout)
 

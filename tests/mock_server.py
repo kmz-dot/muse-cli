@@ -22,6 +22,16 @@ def decide(messages):
     tool_results = [m for m in messages[last_user_idx + 1:] if m.get("role") == "tool"]
     n_tools = len(tool_results)
 
+    if "bridge-proof" in task:
+        if n_tools == 0:
+            import re as _re
+            m = _re.search(r'"([^"]{3,200})"', task)
+            content = (m.group(1) if m else "proof") + "\n"
+            return "", [{"name": "write", "arguments": {
+                "path": "bridge-proof.txt", "content": content}}]
+        if n_tools == 1:
+            return "", [{"name": "bash", "arguments": {"command": "cat bridge-proof.txt"}}]
+        return "created bridge-proof.txt; cat shows: " + tool_results[-1]["content"].splitlines()[-1], []
     if "create hello" in task:
         if n_tools == 0:
             return "", [{"name": "todo", "arguments": {"items": [

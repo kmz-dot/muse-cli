@@ -1,6 +1,7 @@
 """The agent loop: model <-> tools, with permissions, modes, and sessions."""
 from __future__ import annotations
 
+import copy
 import json
 import os
 import platform
@@ -122,6 +123,7 @@ class Agent:
         self.messages: list = []
         self.session_id = time.strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
         self.todos: list = []
+        self.tool_log: list = []      # (name, result-head) per executed call, for reporting
         self._always_allow: set = set(cfg.auto_approve)
         self._recent_calls: list = []
         self.total_usage = {"prompt_tokens": 0, "completion_tokens": 0}
@@ -193,16 +195,46 @@ class Agent:
     _streamed = False
 
     def _run_bridge_turn(self, user_text: str) -> str:
-        """Delegate the turn to RopeaH via the SG2 task bridge."""
-        from .bridge import BridgeClient
+        """Delegate the turn to RopeaH via the SG2 task bridge.
+
+        mode=orchestrated: RopeaH plans/reviews; work that must happen on
+        this machine is delegated back as [[LOCAL_TASK]] and executed by a
+        local model loop (bridge_local_provider, e.g. free 9Router models),
+        then results return to RopeaH for verification. Up to 5 rounds.
+        """
         self.messages.append({"role": "user", "content": user_text})
+        prompt = user_text
+        result = ""
+        rounds = 5 if self.mode == "orchestrated" else 1
+        for round_no in range(1, rounds + 1):
+            status, result, local_task = self._bridge_round(prompt)
+            if status == "detached":
+                return ""
+            if status != "local_task" or local_task is None:
+                break
+            self.ui.note(f"RopeaH delegated local work (round {round_no}) — "
+                         f"running local agent ({self.cfg.bridge_local_provider})")
+            local_report = self._run_local_task(local_task)
+            prompt = ("Local execution finished. Report:\n\n" + local_report +
+                      "\n\nVerify this against the original request. If more local work "
+                      "is needed, emit another [[LOCAL_TASK]]. If something only you can "
+                      "do remains, do it. Otherwise finish with [[RESULT]] + [[DONE]] ok.")
+        if result:
+            self.ui.assistant_text(result, streamed=False)
+            self.messages.append({"role": "assistant", "content": result})
+        self.save_session()
+        return result
+
+    def _bridge_round(self, prompt: str):
+        """One bridge round-trip. Returns (status, result_text, local_task|None)."""
+        from .bridge import BridgeClient
         client = BridgeClient(self.provider.ssh_cmd, self.provider.remote_dir)
         history = [{"role": m["role"], "content": m.get("content") or ""}
                    for m in self.messages if m.get("role") in ("user", "assistant")]
         task = {
             "session": self.session_id,
-            "prompt": user_text,
-            "history": history[:-1],
+            "prompt": prompt,
+            "history": history[:-1] if prompt == (history[-1]["content"] if history else "") else history,
             "mode": self.mode,
             "cwd_hint": self.cwd,
             "submitted_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
@@ -213,18 +245,25 @@ class Agent:
             task_id = client.submit(task)
         except Exception as exc:
             self.ui.error(f"bridge unreachable: {exc}")
-            return ""
+            return "error", "", None
         self.ui.note(f"task {task_id} sent to RopeaH — waiting for pickup "
                      f"(Ctrl+C detaches; reattach with: muse attach {task_id})")
         result_lines: list = []
         in_result = [False]
         needs_input = [""]
+        local_task = [None]
 
         def on_line(line: str):
             if line.startswith("[[PROGRESS]]"):
                 self.ui.note(line[len("[[PROGRESS]]"):].strip())
             elif line.startswith("[[RESULT]]"):
                 in_result[0] = True
+            elif line.startswith("[[LOCAL_TASK]]"):
+                raw = line[len("[[LOCAL_TASK]]"):].strip()
+                try:
+                    local_task[0] = json.loads(raw)
+                except Exception:
+                    local_task[0] = {"instruction": raw}
             elif line.startswith("[[NEEDS_INPUT]]"):
                 needs_input[0] = line[len("[[NEEDS_INPUT]]"):].strip()
             elif line.startswith("[[DONE]]"):
@@ -238,7 +277,7 @@ class Agent:
             self.ui.note(f"detached — task {task_id} keeps running. "
                          f"Reattach: muse attach {task_id}")
             self.save_session()
-            return ""
+            return "detached", "", None
         result = "\n".join(result_lines).strip()
         if needs_input[0]:
             result = (result + "\n\n" if result else "") + f"**RopeaH needs your input:** {needs_input[0]}"
@@ -247,11 +286,44 @@ class Agent:
                                 f"reattach with: muse attach {task_id})")
         elif status == "error" and not result:
             result = f"(task {task_id} ended with an error — see outbox log on SG2)"
-        if result:
-            self.ui.assistant_text(result, streamed=False)
-            self.messages.append({"role": "assistant", "content": result})
-        self.save_session()
-        return result
+        return status, result, local_task[0]
+
+    def _run_local_task(self, local_task: dict) -> str:
+        """Execute a RopeaH-delegated subtask with the local model loop."""
+        instruction = local_task.get("instruction", "")
+        context = local_task.get("context", "")
+        if context:
+            instruction = f"Context from RopeaH:\n{context}\n\nTask:\n{instruction}"
+        local_cfg = copy.deepcopy(self.cfg)
+        local_cfg.provider = self.cfg.bridge_local_provider
+        if self.cfg.bridge_local_model:
+            local_cfg.model = self.cfg.bridge_local_model
+        local_cfg.mode = "build"
+        local = Agent(local_cfg, self.ui, cwd=self.cwd, yes=self.yes,
+                      interactive=self.interactive)
+        final = local.run_turn(instruction)
+        lines = [f"Local agent final answer:\n{final or '(no final text)'}"]
+        if local.tool_log:
+            lines.append("\nTool calls executed locally:")
+            for name, summary in local.tool_log:
+                lines.append(f"- {name}: {summary}")
+        diff = self._git_diff_stat()
+        if diff:
+            lines.append(f"\ngit diff --stat:\n{diff}")
+        return "\n".join(lines)
+
+    def _git_diff_stat(self) -> str:
+        try:
+            r = subprocess.run(["git", "-C", self.cwd, "diff", "--stat"],
+                               capture_output=True, text=True, timeout=10)
+            out = (r.stdout or "").strip()
+            r2 = subprocess.run(["git", "-C", self.cwd, "status", "--porcelain"],
+                                capture_output=True, text=True, timeout=10)
+            status = (r2.stdout or "").strip()
+            parts = [p for p in (out, ("untracked/modified:\n" + status) if status else "") if p]
+            return "\n".join(parts)[:3000]
+        except Exception:
+            return ""
 
     def _call_model(self):
         model = self.cfg.active_model()
@@ -308,6 +380,8 @@ class Agent:
                                   ask_fn=self.ui.ask if self.interactive else None,
                                   todo_fn=self._set_todos)
         result = toolmod.run_tool(call.name, args, ctx)
+        head = " ".join(str(result).split())[:200]
+        self.tool_log.append((call.name, head))
         self.ui.tool_result(call.name, result)
         return result
 

@@ -14,7 +14,9 @@ from .ui import UI
 
 HELP = """commands:
   /help              this help
-  /plan /build       switch mode (plan = read-only, build = can change things)
+  /plan /build /orchestrated
+                     switch mode (plan = read-only, build = can change things,
+                     orchestrated = RopeaH plans, local model executes; bridge only)
   /model [id]        show or set the model
   /provider [name]   show or set the provider (muse, 9router, custom...)
   /models            list models from the current provider
@@ -31,7 +33,7 @@ def main(argv=None) -> int:
     parser.add_argument("--version", action="version", version=f"muse-cli {__version__}")
     parser.add_argument("--provider", help="provider name (muse, 9router, ...)")
     parser.add_argument("--model", help="model id")
-    parser.add_argument("--mode", choices=["build", "plan"], help="agent mode")
+    parser.add_argument("--mode", choices=["build", "plan", "orchestrated"], help="agent mode")
     parser.add_argument("--yes", action="store_true", help="auto-approve permission prompts")
     parser.add_argument("--continue", dest="cont", action="store_true",
                         help="resume the most recent session")
@@ -77,6 +79,9 @@ def main(argv=None) -> int:
     except SystemExit as exc:
         ui.error(str(exc))
         return 1
+    if cfg.mode == "orchestrated" and agent.provider.kind != "bridge":
+        ui.error("orchestrated mode needs the ropeah bridge: muse --provider ropeah --mode orchestrated")
+        return 2
 
     if args.session or args.cont:
         sid = args.session
@@ -160,6 +165,12 @@ def handle_slash(line: str, agent: Agent, cfg, ui: UI) -> bool:
     elif cmd == "/build":
         agent.set_mode("build")
         ui.note("build mode: can edit files and run commands (risky ones ask first)")
+    elif cmd == "/orchestrated":
+        if agent.provider.kind != "bridge":
+            ui.error("orchestrated mode needs the ropeah bridge (/provider ropeah first)")
+        else:
+            agent.set_mode("orchestrated")
+            ui.note("orchestrated mode: RopeaH plans/reviews, local model executes on this machine")
     elif cmd == "/model":
         if arg:
             agent.set_model(arg)
@@ -240,13 +251,16 @@ def cmd_auth(cfg, ui: UI) -> int:
         cfg.providers[name] = Provider(name=name, base_url=base)
     p = cfg.providers[name]
     if p.kind == "bridge":
-        from .bridge import BridgeClient, default_ssh_cmd
+        from .bridge import BridgeClient
         client = BridgeClient(p.ssh_cmd, p.remote_dir)
-        print(f"bridge provider: tasks go to SG2 {p.remote_dir} via SSH")
-        print(f"ssh command: {p.ssh_cmd or default_ssh_cmd()}")
+        if client.local_dir is not None:
+            print(f"bridge provider: local queue at {client.local_dir} (this machine is the queue host)")
+        else:
+            print(f"bridge provider: tasks go to SG2 {p.remote_dir} via SSH")
+            print(f"ssh command: {client.ssh_cmd}")
         try:
             client.ensure_dirs()
-            print("verified: SG2 reachable, bridge directories ready")
+            print("verified: bridge directories ready")
         except Exception as exc:
             ui.error(f"bridge check failed: {exc}")
             return 1
@@ -351,9 +365,13 @@ def cmd_config(cfg, ui: UI, args) -> int:
     print(f"mode        : {cfg.mode}")
     print(f"max_turns   : {cfg.max_turns}")
     if p.kind == "bridge":
-        from .bridge import default_ssh_cmd
-        print(f"bridge ssh  : {p.ssh_cmd or default_ssh_cmd()}")
-        print(f"bridge dir  : {p.remote_dir} (on SG2)")
+        from .bridge import BridgeClient
+        client = BridgeClient(ssh_cmd=p.ssh_cmd, remote_dir=p.remote_dir)
+        if client.local_dir is not None:
+            print(f"bridge      : local queue at {client.local_dir} (this machine is the queue host)")
+        else:
+            print(f"bridge ssh  : {client.ssh_cmd}")
+            print(f"bridge dir  : {p.remote_dir} (on SG2)")
     else:
         print(f"api key     : {'set' if p.key() else 'MISSING — run `muse auth`'}")
     print(f"providers   : {', '.join(cfg.providers)}")

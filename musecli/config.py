@@ -75,10 +75,12 @@ class Service:
 class Config:
     provider: str = "muse"
     model: str = ""
-    mode: str = "build"          # build | plan
+    mode: str = "build"          # build | plan | orchestrated (bridge only)
     max_turns: int = 60
     providers: dict = field(default_factory=dict)
     services: dict = field(default_factory=dict)
+    bridge_local_provider: str = "9router"   # orchestrated mode: local tool-loop provider
+    bridge_local_model: str = ""
     auto_approve: list = field(default_factory=list)  # tool names always allowed
     stream: bool = True
 
@@ -137,6 +139,9 @@ def load_config() -> Config:
         cfg.max_turns = int(data.get("max_turns", cfg.max_turns))
         cfg.stream = bool(data.get("stream", cfg.stream))
         cfg.auto_approve = list(data.get("auto_approve", []))
+        bridge = data.get("bridge") or {}
+        cfg.bridge_local_provider = bridge.get("local_provider", cfg.bridge_local_provider)
+        cfg.bridge_local_model = bridge.get("local_model", cfg.bridge_local_model)
         for name, p in (data.get("providers") or {}).items():
             base = cfg.providers.get(name, Provider(name=name, base_url=""))
             base.base_url = p.get("base_url", base.base_url)
@@ -171,6 +176,10 @@ def load_config() -> Config:
         p = cfg.providers.get(cfg.provider)
         if p:
             p.api_key = os.environ["MUSE_API_KEY"]
+    if os.environ.get("MUSE_LOCAL_PROVIDER"):
+        cfg.bridge_local_provider = os.environ["MUSE_LOCAL_PROVIDER"]
+    if os.environ.get("MUSE_LOCAL_MODEL"):
+        cfg.bridge_local_model = os.environ["MUSE_LOCAL_MODEL"]
     return cfg
 
 
@@ -185,7 +194,12 @@ def save_config(cfg: Config) -> Path:
         f"max_turns = {cfg.max_turns}",
         f"stream = {'true' if cfg.stream else 'false'}",
         "",
+        "[bridge]",
+        f'local_provider = "{cfg.bridge_local_provider}"',
     ]
+    if cfg.bridge_local_model:
+        lines.append(f'local_model = "{cfg.bridge_local_model}"')
+    lines.append("")
     if cfg.auto_approve:
         joined = ", ".join(f'"{a}"' for a in cfg.auto_approve)
         lines.append(f"auto_approve = [{joined}]")
