@@ -1,0 +1,7 @@
+.venv/
+tmp/
+__pycache__/
+*.pyc
+*.egg-info/
+muse-cli.zip
+*.muse-github-snapshot-sync.json
