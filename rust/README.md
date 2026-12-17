@@ -48,12 +48,12 @@ MUSE_BIN=target/debug/muse python3 ../tests/test_cli.py   # parity suite vs mock
 
 ## Termux (Android)
 
-Prebuilt `muse-termux-aarch64.zip`: unzip in Termux, run `bash install-termux.sh`.
-It installs the binary to `$PREFIX/bin/muse`, installs `openssh` + `git`, and
-prints the setup steps: `muse auth` for a provider, and for the `ropeah`
-bridge an SSH key + `sg2` alias (send the public key to RopeaH to authorize).
+Full install guide (prebuilt zip, on-device build, bridge SSH setup) is in
+the repo root [README](../README.md#install-on-termux-android). Short version:
+unzip `muse-termux-aarch64.zip` in Termux and run `bash install-termux.sh`,
+or build on-device with `pkg install rust git && cargo build --release`.
 
-Build from source (needs the Android NDK):
+Cross-build from a PC (needs the Android NDK):
 
 ```bash
 ANDROID_NDK_HOME=/path/to/android-ndk-r27c bash scripts/build-termux.sh

@@ -20,6 +20,70 @@ muse auth                    # pick a provider (muse / 9router / ropeah bridge)
 muse                         # start the agent in the current directory
 ```
 
+## Install on Termux (Android)
+
+### Option A — prebuilt zip (fastest)
+
+Download `muse-termux-aarch64.zip` (aarch64 Android binary, ~2MB), then in Termux:
+
+```bash
+pkg install -y unzip
+cd ~/storage/downloads        # or wherever the zip landed
+unzip muse-termux-aarch64.zip
+bash install-termux.sh        # installs to $PREFIX/bin/muse + openssh/git
+muse --version
+```
+
+### Option B — build from source in Termux
+
+```bash
+pkg install -y rust git
+git clone https://github.com/kmz-dot/muse-cli
+cd muse-cli/rust
+cargo build --release
+install -m 0755 target/release/muse "$PREFIX/bin/muse"
+```
+
+### Option C — cross-build with the Android NDK (from a PC)
+
+```bash
+ANDROID_NDK_HOME=/path/to/android-ndk-r27c bash rust/scripts/build-termux.sh
+# -> rust/target/aarch64-linux-android/release/muse
+```
+
+### First run on Termux
+
+```bash
+muse auth                     # pick a provider
+```
+
+- **9router** (free-model tool loop on the phone): choose `9router`, paste a
+  9Router API key, then:
+  ```bash
+  muse --provider 9router run "create hello.txt with: hi from termux"
+  ```
+- **ropeah** (RopeaH as the agent, via SG2 bridge): needs SSH. One-time setup:
+  ```bash
+  ssh-keygen -t ed25519 -f ~/.ssh/sg2 -N ""
+  cat >> ~/.ssh/config <<'CFG'
+  Host sg2
+    HostName 54.254.160.149
+    User ubuntu
+    IdentityFile ~/.ssh/sg2
+  CFG
+  cat ~/.ssh/sg2.pub          # send this public key to RopeaH to authorize
+  ```
+  After he adds it on SG2:
+  ```bash
+  muse --provider ropeah run "say hi"
+  muse --provider ropeah --mode orchestrated run "create hello.txt"
+  ```
+
+Termux notes: the `bash` tool runs Termux's `sh`; run `termux-setup-storage`
+once if you want the agent to reach `/sdcard` files; `pkg install git` gives
+the agent git-aware diffs. Config and sessions live in `~/.config/muse-cli`
+and `~/.local/share/muse-cli`, same as desktop.
+
 ## Install (Python)
 
 ```bash
