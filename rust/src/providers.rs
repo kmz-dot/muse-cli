@@ -142,7 +142,7 @@ impl ChatClient {
             .auth(agent.get(&format!("{}/models", self.base_url)))
             .call();
         let body = read_body(resp, &self.base_url)?;
-        let data: Json = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
+        let data: Json = parse_first_json(&body);
         let mut out = Vec::new();
         if let Some(arr) = data.get("data").and_then(|d| d.as_array()) {
             for m in arr {
@@ -194,7 +194,7 @@ impl ChatClient {
             .set("Content-Type", "application/json")
             .send_string(&payload.to_string());
         let body = read_body(resp, &self.base_url)?;
-        let data: Json = serde_json::from_str(&body).unwrap_or_else(|_| json!({}));
+        let data: Json = parse_first_json(&body);
         Ok(parse_completion(&data))
     }
 
@@ -335,8 +335,19 @@ fn read_body(resp: Result<ureq::Response, ureq::Error>, base: &str) -> Result<St
     }
 }
 
+/// Parse the first JSON value in a body (some gateways append SSE
+/// terminators like "data: [DONE]" after the JSON object).
+fn parse_first_json(body: &str) -> Json {
+    let mut stream = serde_json::Deserializer::from_str(body).into_iter::<Json>();
+    match stream.next() {
+        Some(Ok(v)) => v,
+        _ => json!({}),
+    }
+}
+
 fn extract_error(body: &str) -> String {
-    if let Ok(v) = serde_json::from_str::<Json>(body) {
+    let v = parse_first_json(body);
+    if !v.is_null() && v != json!({}) {
         if let Some(msg) = v
             .get("error")
             .and_then(|e| e.get("message"))

@@ -98,7 +98,7 @@ class ChatClient:
             raise APIError(0, f"network error reaching {self.base_url}: {exc}") from exc
         if r.status_code != 200:
             raise APIError(r.status_code, _err_text(r))
-        data = r.json()
+        data = _first_json(r.text)
         items = data.get("data") or data.get("models") or []
         out = []
         for it in items:
@@ -130,7 +130,7 @@ class ChatClient:
             raise APIError(0, f"network error reaching {self.base_url}: {exc}") from exc
         if r.status_code != 200:
             raise APIError(r.status_code, _err_text(r))
-        data = r.json()
+        data = _first_json(r.text)
         choice = (data.get("choices") or [{}])[0]
         msg = choice.get("message") or {}
         calls = []
@@ -208,9 +208,19 @@ class ChatClient:
                              finish_reason=finish, usage=usage, raw_message=raw)
 
 
+def _first_json(text: str) -> dict:
+    """Parse the first JSON object in a body (some gateways append SSE
+    terminators like 'data: [DONE]' after the JSON)."""
+    try:
+        obj, _ = json.JSONDecoder().raw_decode(text.lstrip())
+        return obj if isinstance(obj, dict) else {}
+    except Exception:
+        return {}
+
+
 def _err_text(r: httpx.Response) -> str:
     try:
-        data = r.json()
+        data = _first_json(r.text)
         err = data.get("error")
         if isinstance(err, dict):
             return err.get("message") or json.dumps(err)[:800]
